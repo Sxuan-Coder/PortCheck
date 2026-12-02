@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { Events } from '@wailsio/runtime'
 import AppTitlebar from './components/AppTitlebar.vue'
 import AppSidebar from './components/AppSidebar.vue'
 import MiniChart from './components/MiniChart.vue'
@@ -29,6 +30,15 @@ onMounted(() => {
     checkUpdate(true)
   }, 1500)
 })
+
+// 托盘浮层的「设置」按钮走 app:navigate 事件（跨窗口），这里切到对应页。
+function onNavigate(ev: any) {
+  const raw = ev && ev.data ? ev.data : ev
+  const tab = raw && typeof raw === 'object' ? (raw as { tab?: string }).tab : ''
+  if (typeof tab === 'string' && tab) active.value = tab
+}
+const cancelNavigate = Events.On('app:navigate', onNavigate)
+onBeforeUnmount(() => cancelNavigate())
 </script>
 
 <template>

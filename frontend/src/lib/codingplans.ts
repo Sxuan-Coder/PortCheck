@@ -161,3 +161,71 @@ export function countdown(resetsAt: string | null | undefined, now: number): str
   if (h > 0) return `${h}h${m}m`
   return `${m}m`
 }
+
+// ── 用量圆环：悬浮窗与托盘浮层共用同一套换算，避免两处各写一份分叉 ──
+
+export interface QuotaBucket {
+  label: string
+  quota: CodingPlanQuotaView
+}
+
+// 只依赖用到的三个字段，避免 lib 反向依赖 Wails 生成的 models（类型也是运行时类）。
+export interface CodingPlanQuotaView {
+  usedPercent: number
+  resetsAt: string
+  usedLabel?: string
+}
+
+// 配额桶：按 5 小时 / 周 / 月顺序并排，缺失的桶自动跳过。
+// 普通供应商最多两环，OpenCode Go 显示三环；余额型不参与（走 balanceOf）。
+export function quotaBuckets(u: CodingPlanUsageView | null | undefined): QuotaBucket[] {
+  if (!u || u.status !== 'ok' || u.balance) return []
+  const list: QuotaBucket[] = []
+  if (u.fiveHour) list.push({ label: '5h', quota: u.fiveHour })
+  if (u.weekly) list.push({ label: '7d', quota: u.weekly })
+  if (u.monthly) list.push({ label: '本月', quota: u.monthly })
+  return list
+}
+
+export interface CodingPlanUsageView {
+  status: string
+  fiveHour?: CodingPlanQuotaView | null
+  weekly?: CodingPlanQuotaView | null
+  monthly?: CodingPlanQuotaView | null
+  balance?: { currency: string; total: number; available: boolean } | null
+}
+
+// 按展示模式换算百分比：remaining 模式显示 100-已用。
+export function dispPct(q: CodingPlanQuotaView, mode: 'used' | 'remaining'): number {
+  return Math.min(100, Math.max(0, mode === 'remaining' ? 100 - q.usedPercent : q.usedPercent))
+}
+
+// 圆环颜色始终按「已用程度」分级，不受展示模式影响。
+export function quotaColor(q: CodingPlanQuotaView): string {
+  return LEVEL_COLOR[usageLevel(q.usedPercent)]
+}
+
+// usageSubtitle 生成账号副标题，悬浮窗与托盘浮层共用：
+//   未加载 → 加载中…；密钥失效 / 查询失败 → 对应提示；
+//   余额型 → 「余额 ¥xx · 预警 ¥xx」；
+//   配额型 → 「重置 4h41m · 2d22h」（按 5h / 7d / 本月 顺序，与圆环一一对应）。
+export function usageSubtitle(
+  u: CodingPlanUsageView | null | undefined,
+  alertAmount: number,
+  now: number,
+): string {
+  if (!u) return '加载中…'
+  if (u.status === 'expired') return '密钥失效'
+  if (u.status === 'error') return '查询失败'
+  if (u.balance) {
+    if (!u.balance.available) return '余额不足，无法调用'
+    const s = currencySymbol(u.balance.currency)
+    const base = `余额 ${s}${u.balance.total.toFixed(2)}`
+    return alertAmount > 0 ? `${base} · 预警 ${s}${alertAmount}` : base
+  }
+  const cds = quotaBuckets(u)
+    .map((b) => countdown(b.quota.resetsAt, now))
+    .filter(Boolean)
+  if (cds.length) return `重置 ${cds.join(' · ')}`
+  return '无配额数据'
+}

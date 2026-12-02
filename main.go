@@ -48,6 +48,7 @@ func main() {
 			application.NewService(&UpdateService{}),
 			application.NewService(&SettingsService{}),
 			application.NewService(&overlaySvc),
+			application.NewService(trayPopoverSvc),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -101,11 +102,25 @@ func main() {
 		}
 	})
 
-	// 系统托盘：双击唤起主面板，右键菜单提供显示/退出。
+	// 系统托盘：左键唤起浮层（未开启浮层时退回唤起主面板），双击直接唤起主面板，
+	// 右键菜单提供显示/退出。
 	tray := app.SystemTray.New()
 	tray.SetIcon(appIcon).SetTooltip("PortCheck")
+	trayPopoverSvc.attachTray(tray)
+
+	// 左键单击：浮层开启时切换浮层，否则沿用原来的「唤起主面板」。
+	tray.OnClick(func() {
+		if trayPopoverSvc.isEnabled() {
+			trayPopoverSvc.toggleFromTray()
+			return
+		}
+		window.Show().Focus()
+	})
+	// 双击：直接唤起主面板。双击的第一下会先触发一次单击（可能已把浮层打开），
+	// 这里显式收起，避免浮层和主窗口同时挡在前面。
 	tray.OnDoubleClick(func() {
-		window.Show()
+		trayPopoverSvc.Hide()
+		window.Show().Focus()
 	})
 
 	menu := app.NewMenu()
@@ -113,6 +128,7 @@ func main() {
 	menu.AddSeparator()
 	menu.Add("退出 PortCheck").OnClick(func(*application.Context) { app.Quit() })
 	tray.SetMenu(menu)
+	// AttachWindow 仍保留：它负责主窗口的最小化到托盘与定位（ShowWindow/PositionWindow）。
 	tray.AttachWindow(window).WindowOffset(6)
 
 	if err := app.Run(); err != nil {

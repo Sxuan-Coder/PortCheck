@@ -3,8 +3,17 @@ import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { Events } from '@wailsio/runtime'
 import { CodingPlanService, SettingsService } from '../../bindings/github.com/Sxuan-Coder/PortCheck'
 import { SetUsageRows } from '../../bindings/github.com/Sxuan-Coder/PortCheck/overlayservice'
-import type { CodingPlanAccount, CodingPlanQuota, CodingPlanUsage } from '../../bindings/github.com/Sxuan-Coder/PortCheck/models.js'
-import { usageLevel, LEVEL_COLOR, countdown, providerMeta, balanceLevel, balancePct, currencySymbol } from '../lib/codingplans'
+import type { CodingPlanAccount, CodingPlanUsage } from '../../bindings/github.com/Sxuan-Coder/PortCheck/models.js'
+import {
+  LEVEL_COLOR,
+  providerMeta,
+  balanceLevel,
+  balancePct,
+  quotaBuckets,
+  dispPct,
+  quotaColor,
+  usageSubtitle,
+} from '../lib/codingplans'
 
 // 用量悬浮窗：Coding Plan 圆环图表视图，透明背景置顶。
 // 每个账号一行：左侧并排展示全部可用窗口（5 小时 / 周 / 月）的圆环百分比
@@ -68,30 +77,12 @@ function syncRows() {
 const shown = () => accounts.value.slice(0, MAX_ACCOUNTS)
 const moreCount = () => accounts.value.length - MAX_ACCOUNTS
 
-// 配额桶：按 5 小时 / 周 / 月顺序全部并排展示，缺失的桶自动跳过。
-// 普通供应商最多两环，OpenCode Go 显示三环。
-interface OverlayBucket {
-  label: string
-  quota: CodingPlanQuota
-}
-function quotaBuckets(u: CodingPlanUsage | null | undefined): OverlayBucket[] {
-  if (!u || u.status !== 'ok' || u.balance) return []
-  const list: OverlayBucket[] = []
-  if (u.fiveHour) list.push({ label: '5h', quota: u.fiveHour })
-  if (u.weekly) list.push({ label: '7d', quota: u.weekly })
-  if (u.monthly) list.push({ label: '本月', quota: u.monthly })
-  return list
-}
+// 配额桶 / 百分比换算 / 圆环配色由 lib/codingplans 提供（与托盘浮层共用）。
 // 余额型（DeepSeek）：环填充 = 余额余量（满环 = 预警值 ×10），不受已用/剩余模式影响。
 function balanceOf(u: CodingPlanUsage | null | undefined) {
   if (!u || u.status !== 'ok') return null
   return u.balance ?? null
 }
-// 按展示模式换算百分比：remaining 模式显示 100-已用。
-const dispPct = (q: CodingPlanQuota) =>
-  Math.min(100, Math.max(0, mode.value === 'remaining' ? 100 - q.usedPercent : q.usedPercent))
-// 颜色：余额型按预警分档（跌破预警值即红），配额型始终按已用程度分级。
-const quotaColor = (q: CodingPlanQuota) => LEVEL_COLOR[usageLevel(q.usedPercent)]
 const balanceColor = (a: CodingPlanAccount, u: CodingPlanUsage | null | undefined) => {
   const b = balanceOf(u)
   return b ? LEVEL_COLOR[balanceLevel(b.total, a.alertAmount, b.available)] : 'rgba(255,255,255,0.25)'
@@ -102,25 +93,10 @@ const quotaPct = (a: CodingPlanAccount, u: CodingPlanUsage | null | undefined) =
 }
 const ringOffset = (pct: number) => C * (1 - pct / 100)
 
-// 第二行文案：显示各窗口的重置倒计时（百分比已在圆环内）；
-// 余额型显示「余额 ¥xx · 预警 ¥xx」。
-const line2 = (a: CodingPlanAccount, u: CodingPlanUsage | null | undefined) => {
-  if (!u) return '加载中…'
-  if (u.status === 'expired') return '密钥失效'
-  if (u.status === 'error') return '查询失败'
-  if (u.balance) {
-    if (!u.balance.available) return '余额不足，无法调用'
-    const s = currencySymbol(u.balance.currency)
-    const base = `余额 ${s}${u.balance.total.toFixed(2)}`
-    return a.alertAmount > 0 ? `${base} · 预警 ${s}${a.alertAmount}` : base
-  }
-  // 倒计时按圆环顺序（5h / 7d / 本月）依次展示，避免与环下标签重复。
-  const cds = quotaBuckets(u)
-    .map((b) => countdown(b.quota.resetsAt, now.value))
-    .filter(Boolean)
-  if (cds.length) return `重置 ${cds.join(' · ')}`
-  return '无配额数据'
-}
+// 第二行文案：显示各窗口的重置倒计时（百分比已在圆环内）；余额型显示余额与预警值。
+// 换算逻辑在 lib/codingplans，与托盘浮层共用。
+const line2 = (a: CodingPlanAccount, u: CodingPlanUsage | null | undefined) =>
+  usageSubtitle(u, a.alertAmount, now.value)
 
 // 主窗口事件分两类载荷：
 //   - { usages: map }：主窗口刷新拿到最新用量，直接采用，不重复请求接口
@@ -222,10 +198,10 @@ const cancelUsageConfig = Events.On('usage-overlay:config', onUsageConfig)
                 :r="R"
                 :stroke="quotaColor(b.quota)"
                 :stroke-dasharray="C"
-                :stroke-dashoffset="ringOffset(dispPct(b.quota))"
+                :stroke-dashoffset="ringOffset(dispPct(b.quota, mode))"
               />
               <text class="num" x="18" y="18.5" text-anchor="middle" dominant-baseline="central">
-                {{ Math.round(dispPct(b.quota)) }}
+                {{ Math.round(dispPct(b.quota, mode)) }}
               </text>
             </svg>
             <span class="ring-label">{{ b.label }}</span>

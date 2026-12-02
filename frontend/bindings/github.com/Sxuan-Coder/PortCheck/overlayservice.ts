@@ -13,8 +13,9 @@
 import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Create } from "@wailsio/runtime";
 
 /**
- * AnyOverlayActive 报告任一悬浮窗当前是否处于开启状态（加锁读取）。
+ * AnyOverlayActive 报告是否有「常驻观测者」在展示数据（加锁读取）。
  * 采样节奏决策用它判断"是否始终存在观察者"：悬浮窗开着时即使主窗口隐藏也保持前台间隔。
+ * 托盘浮层只在展开时才算观测者——它收起时用户看不到任何东西，没必要保持高频采样。
  */
 export function AnyOverlayActive(): $CancellablePromise<boolean> {
     return $Call.ByID(2979416597);

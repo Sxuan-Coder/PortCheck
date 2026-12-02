@@ -805,6 +805,18 @@ export class Settings {
     "usageOverlayRows": number;
 
     /**
+     * 托盘浮层：点托盘图标弹出的小窗，平时零遮挡。与上面两个悬浮窗互相独立，
+     * 可以只开它（不开任何桌面悬浮窗），也可以并存。
+     * 托盘浮层开关，默认关闭
+     */
+    "trayPopoverEnabled": boolean;
+
+    /**
+     * both / perf / usage，默认 both
+     */
+    "trayPopoverSections": string;
+
+    /**
      * 用量查询自动刷新间隔（分钟），默认 5
      */
     "codingPlanRefreshMinutes": number;
@@ -846,6 +858,12 @@ export class Settings {
         }
         if (!("usageOverlayRows" in $$source)) {
             this["usageOverlayRows"] = 0;
+        }
+        if (!("trayPopoverEnabled" in $$source)) {
+            this["trayPopoverEnabled"] = false;
+        }
+        if (!("trayPopoverSections" in $$source)) {
+            this["trayPopoverSections"] = "";
         }
         if (!("codingPlanRefreshMinutes" in $$source)) {
             this["codingPlanRefreshMinutes"] = 0;

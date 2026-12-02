@@ -10,6 +10,7 @@ import * as PortService from "./portservice.js";
 import * as ServicesService from "./servicesservice.js";
 import * as SettingsService from "./settingsservice.js";
 import * as StartupService from "./startupservice.js";
+import * as TrayPopoverService from "./traypopoverservice.js";
 import * as UpdateService from "./updateservice.js";
 export {
     CodingPlanService,
@@ -21,6 +22,7 @@ export {
     ServicesService,
     SettingsService,
     StartupService,
+    TrayPopoverService,
     UpdateService
 };
 

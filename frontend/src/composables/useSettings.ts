@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { SettingsService } from '../../bindings/github.com/Sxuan-Coder/PortCheck'
 import { Apply as ApplyOverlay, ApplyUsage as ApplyUsageOverlay } from '../../bindings/github.com/Sxuan-Coder/PortCheck/overlayservice'
+import { Enable as EnableTrayPopover } from '../../bindings/github.com/Sxuan-Coder/PortCheck/traypopoverservice'
 import { useTheme } from './useTheme'
 import { useToast } from './useToast'
 
@@ -18,6 +19,8 @@ export interface AppSettings {
   usageOverlayMode: 'used' | 'remaining'
   usageOverlayRows: number
   codingPlanRefreshMinutes: number
+  trayPopoverEnabled: boolean
+  trayPopoverSections: 'both' | 'perf' | 'usage'
 }
 
 const settings = ref<AppSettings>({
@@ -34,6 +37,8 @@ const settings = ref<AppSettings>({
   usageOverlayMode: 'used',
   usageOverlayRows: 1,
   codingPlanRefreshMinutes: 5,
+  trayPopoverEnabled: false,
+  trayPopoverSections: 'both',
 })
 
 // loaded 标记后端配置是否已成功加载到内存。save/applyOverlay 前必须为 true，
@@ -74,6 +79,12 @@ export function useSettings() {
         codingPlanRefreshMinutes: [1, 3, 5, 10, 15, 30].includes(s.codingPlanRefreshMinutes)
           ? s.codingPlanRefreshMinutes
           : 5,
+        trayPopoverEnabled: !!s.trayPopoverEnabled,
+        trayPopoverSections: (['both', 'perf', 'usage'] as const).includes(
+          s.trayPopoverSections as 'both' | 'perf' | 'usage',
+        )
+          ? (s.trayPopoverSections as 'both' | 'perf' | 'usage')
+          : 'both',
       }
       loaded.value = true
 
@@ -160,6 +171,19 @@ export function useSettings() {
     }
   }
 
+  // applyTrayPopover 同步「托盘浮层」运行时开关并静默持久化。
+  // 与两个悬浮窗完全独立：可单独开关，也可同时开启。
+  async function applyTrayPopover() {
+    await ensureLoaded()
+    blurActiveElement()
+    try {
+      await EnableTrayPopover(settings.value.trayPopoverEnabled)
+      await SettingsService.SaveSettings(settings.value)
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), 'error')
+    }
+  }
+
   // enableUsageOverlayIfDisabled 供用量查询页调用：用户添加首个 Coding Plan 账号时
   // 默认开启用量悬浮窗（已开启则不动）。返回是否本次实际开启，供调用方提示。
   async function enableUsageOverlayIfDisabled(): Promise<boolean> {
@@ -187,6 +211,7 @@ export function useSettings() {
     setThemeMode,
     applyOverlay,
     applyUsageOverlay,
+    applyTrayPopover,
     enableUsageOverlayIfDisabled,
   }
 }

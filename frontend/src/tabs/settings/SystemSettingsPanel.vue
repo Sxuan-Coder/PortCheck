@@ -8,7 +8,8 @@ import { useTheme } from '../../composables/useTheme'
 import { useToast } from '../../composables/useToast'
 
 const { theme } = useTheme()
-const { settings, load, save, setAutostart, setThemeMode, applyOverlay, applyUsageOverlay } = useSettings()
+const { settings, load, save, setAutostart, setThemeMode, applyOverlay, applyUsageOverlay, applyTrayPopover } =
+  useSettings()
 const { toast } = useToast()
 
 // 悬浮窗外观预设：颜色与字号。id 与后端 settings.go 白名单一致。
@@ -125,6 +126,23 @@ async function onUsageOverlayToggle() {
 async function onUsageOverlayPositionChange(e: Event) {
   settings.value.usageOverlayPosition = (e.target as HTMLSelectElement).value as 'topLeft' | 'topRight'
   await applyUsageOverlay()
+}
+
+// 托盘浮层开关：调用后端 TrayPopoverService.Enable，
+// 开启后左键点托盘图标即弹出面板，关闭时销毁窗口（不残留 WebView2 进程）。
+async function onTrayPopoverToggle() {
+  await applyTrayPopover()
+}
+
+// 托盘浮层显示内容：即时推送给常驻隐藏的浮层窗口，并静默持久化。
+async function onTrayPopoverSectionsChange(e: Event) {
+  settings.value.trayPopoverSections = (e.target as HTMLSelectElement).value as 'both' | 'perf' | 'usage'
+  Events.Emit('usage-overlay:config', { sections: settings.value.trayPopoverSections })
+  try {
+    await SettingsService.SaveSettings(settings.value)
+  } catch {
+    /* 忽略持久化失败 */
+  }
 }
 
 // 显示模式切换：即时推送给用量悬浮窗（独立 webview），并静默持久化。
@@ -420,6 +438,53 @@ async function onOverlayFontSizeChange(e: Event) {
             <option v-for="opt in usageOverlayModeOptions" :key="opt.value" :value="opt.value">
               {{ opt.label }}
             </option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 托盘浮层 ============ -->
+    <section class="section">
+      <div class="section-title">托盘浮层</div>
+      <div class="settings-list">
+        <!-- 开关 -->
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">启用托盘浮层</span>
+            <span class="setting-desc">
+              平时完全隐藏、不占屏幕；左键点任务栏托盘图标弹出小面板显示同样信息，点别处或 Esc 自动收起。
+              可与上面的悬浮窗同时开启，也可互相替代。
+            </span>
+          </div>
+          <label class="switch" :class="{ on: settings.trayPopoverEnabled }">
+            <input
+              type="checkbox"
+              class="switch-input"
+              v-model="settings.trayPopoverEnabled"
+              @change="onTrayPopoverToggle"
+            />
+            <span class="switch-track">
+              <span class="switch-thumb" />
+            </span>
+            <span class="switch-text">{{ settings.trayPopoverEnabled ? '开' : '关' }}</span>
+          </label>
+        </div>
+
+        <!-- 显示内容 -->
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-label">显示内容</span>
+            <span class="setting-desc">浮层里展示哪些板块；面板高度随内容自适应</span>
+          </div>
+          <select
+            class="setting-select"
+            :value="settings.trayPopoverSections"
+            :disabled="!settings.trayPopoverEnabled"
+            @change="onTrayPopoverSectionsChange"
+          >
+            <option value="both">性能 + 用量</option>
+            <option value="perf">仅性能</option>
+            <option value="usage">仅用量</option>
           </select>
         </div>
       </div>

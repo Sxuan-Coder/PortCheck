@@ -172,6 +172,9 @@ func (s *MonitorService) emitTick(now time.Time) {
 		app.Event.EmitEvent(&application.CustomEvent{Name: monitorTickEvent, Data: payload})
 	}
 
+	// 托盘悬停摘要：零点击也能看到 CPU/内存（内部按 2 秒节流，未接托盘时静默返回）。
+	trayPopoverSvc.updateTooltip(perf)
+
 	// 历史记录：只向带缓冲 channel 投递，磁盘 I/O 在独立 writer goroutine。
 	historyAdd(historySample{
 		ts:         now,

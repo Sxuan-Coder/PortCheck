@@ -33,6 +33,13 @@ const (
 	usageOverlayModeRemaining = "remaining" // 剩余百分比
 )
 
+// 托盘浮层展示分区枚举：两个分区可以单独开，避免只想看用量的人也被性能行占地方。
+const (
+	traySectionsBoth  = "both"  // 性能 + 用量（默认）
+	traySectionsPerf  = "perf"  // 仅性能
+	traySectionsUsage = "usage" // 仅用量
+)
+
 // overlayFontSizeMin/Max 限定悬浮窗字号区间，超界回退默认。
 const (
 	overlayFontSizeMin = 10
@@ -62,6 +69,11 @@ type Settings struct {
 	UsageOverlayMode     string `json:"usageOverlayMode"`     // used / remaining，默认 used
 	UsageOverlayRows     int    `json:"usageOverlayRows"`     // 用量悬浮窗行数（1-4），创建窗口时用对高度避免首帧跳变
 
+	// 托盘浮层：点托盘图标弹出的小窗，平时零遮挡。与上面两个悬浮窗互相独立，
+	// 可以只开它（不开任何桌面悬浮窗），也可以并存。
+	TrayPopoverEnabled  bool   `json:"trayPopoverEnabled"`  // 托盘浮层开关，默认关闭
+	TrayPopoverSections string `json:"trayPopoverSections"` // both / perf / usage，默认 both
+
 	CodingPlanRefreshMinutes int `json:"codingPlanRefreshMinutes"` // 用量查询自动刷新间隔（分钟），默认 5
 }
 
@@ -84,6 +96,9 @@ func DefaultSettings() Settings {
 		UsageOverlayPosition: overlayPositionTopRight,
 		UsageOverlayMode:     usageOverlayModeUsed,
 		UsageOverlayRows:     1,
+
+		TrayPopoverEnabled:  false,
+		TrayPopoverSections: traySectionsBoth,
 
 		CodingPlanRefreshMinutes: codingPlanRefreshMinutesDef,
 	}
@@ -129,6 +144,16 @@ func normalizeUsageOverlayMode(v string) string {
 		return usageOverlayModeRemaining
 	}
 	return usageOverlayModeUsed
+}
+
+// normalizeTraySections 校验托盘浮层分区枚举，非法值回退 both。
+func normalizeTraySections(v string) string {
+	switch v {
+	case traySectionsPerf, traySectionsUsage:
+		return v
+	default:
+		return traySectionsBoth
+	}
 }
 
 // normalizeCodingPlanRefreshMinutes 校验刷新间隔白名单，非法值回退 5 分钟。
@@ -184,6 +209,7 @@ func (s *SettingsService) GetSettings() (Settings, error) {
 		settings.UsageOverlayRows = usageOverlayMaxRows
 	}
 	settings.CodingPlanRefreshMinutes = normalizeCodingPlanRefreshMinutes(settings.CodingPlanRefreshMinutes)
+	settings.TrayPopoverSections = normalizeTraySections(settings.TrayPopoverSections)
 	return settings, nil
 }
 
@@ -202,6 +228,7 @@ func (s *SettingsService) SaveSettings(settings Settings) error {
 		settings.UsageOverlayRows = usageOverlayMaxRows
 	}
 	settings.CodingPlanRefreshMinutes = normalizeCodingPlanRefreshMinutes(settings.CodingPlanRefreshMinutes)
+	settings.TrayPopoverSections = normalizeTraySections(settings.TrayPopoverSections)
 	path, err := settingsPath()
 	if err != nil {
 		return err

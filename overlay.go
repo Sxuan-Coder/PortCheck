@@ -210,12 +210,13 @@ func (s *OverlayService) ApplyUsage(enabled bool, position string) error {
 	return nil
 }
 
-// AnyOverlayActive 报告任一悬浮窗当前是否处于开启状态（加锁读取）。
+// AnyOverlayActive 报告是否有「常驻观测者」在展示数据（加锁读取）。
 // 采样节奏决策用它判断"是否始终存在观察者"：悬浮窗开着时即使主窗口隐藏也保持前台间隔。
+// 托盘浮层只在展开时才算观测者——它收起时用户看不到任何东西，没必要保持高频采样。
 func (s *OverlayService) AnyOverlayActive() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.enabled || s.usageEnabled
+	return s.enabled || s.usageEnabled || trayPopoverSvc.visibleForCadence()
 }
 
 // SetUsageRows 由用量悬浮窗前端上报需要展示的账号行数，后端据此调整窗口高度。
