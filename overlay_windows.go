@@ -8,10 +8,12 @@ import (
 )
 
 var (
-	user32DLL         = syscall.NewLazyDLL("user32.dll")
-	procGetWindowLong = user32DLL.NewProc("GetWindowLongPtrW")
-	procSetWindowLong = user32DLL.NewProc("SetWindowLongPtrW")
-	procSetWindowPos  = user32DLL.NewProc("SetWindowPos")
+	user32DLL          = syscall.NewLazyDLL("user32.dll")
+	procGetWindowLong  = user32DLL.NewProc("GetWindowLongPtrW")
+	procSetWindowLong  = user32DLL.NewProc("SetWindowLongPtrW")
+	procSetWindowPos   = user32DLL.NewProc("SetWindowPos")
+	procInvalidateRect = user32DLL.NewProc("InvalidateRect")
+	procUpdateWindow   = user32DLL.NewProc("UpdateWindow")
 )
 
 // fixOverlayExStyle 修正悬浮窗的扩展窗口样式。
@@ -59,11 +61,55 @@ func resetMainWindowScroll() {
 	if mainWindow == nil {
 		return
 	}
+	// 主窗口隐藏/最小化时不要 ExecJS：WebView2 会被挂起，Eval 直接报
+	// "The group or resource is not in the correct state"，且没有可见视口需要复位。
+	if !mainWindow.IsVisible() {
+		return
+	}
 	const js = `(function(){var t=document.querySelector('.titlebar');(t||document.body).scrollIntoView();})()`
 	mainWindow.ExecJS(js)
 	time.AfterFunc(150*time.Millisecond, func() {
-		if mainWindow != nil {
+		if mainWindow != nil && mainWindow.IsVisible() {
 			mainWindow.ExecJS(js)
+		}
+	})
+}
+
+// refreshMainWindow 是「主窗口合成已被扰动」时的统一善后：先重绘再复位滚动。
+// 两者分别治不同症状（黑块 / 内容错位），历史上分头修过，只做一半仍会复现，
+// 因此对外只暴露这一个入口，调用方不必判断遇到了哪一半。
+func refreshMainWindow() {
+	invalidateMainWindow()
+	resetMainWindowScroll()
+}
+
+// invalidateMainWindow 强制主窗口整区重绘。
+// 任何置顶辅助窗口（透明悬浮窗、托盘浮层）的创建 / 销毁 / 显示都会扰动 DWM 合成，
+// 主窗口 WebView2 暴露出的旧帧区域可能收不到 invalidation：表现为内容区整块发黑，
+// 或叠进别的窗口的旧像素（设置页曾被合成上别的应用标题栏）。
+// 这里对主窗口客户区整体 InvalidateRect(ERASE) + UpdateWindow 清掉脏像素。
+// 必须与 resetMainWindowScroll 一起用：前者治「内容错位」，后者治「像素没刷新」，
+// 只做其中一个都会在另一种情形下复现。
+// InvalidateRect/UpdateWindow 只投递绘制消息，不要求调用线程是 UI 线程。
+func invalidateMainWindow() {
+	if mainWindow == nil {
+		return
+	}
+	hwnd := uintptr(mainWindow.NativeWindow())
+	if hwnd == 0 {
+		return
+	}
+	procInvalidateRect.Call(hwnd, 0, 1) // NULL 区域 + ERASE 背景：整区失效
+	procUpdateWindow.Call(hwnd)
+	// 合成扰动常常晚于调用返回（WebView2 controller 重排在自己的消息里完成），
+	// 立即重绘可能落在扰动之前，160ms 后补一次覆盖该时序。
+	time.AfterFunc(160*time.Millisecond, func() {
+		if mainWindow == nil {
+			return
+		}
+		if h := uintptr(mainWindow.NativeWindow()); h != 0 {
+			procInvalidateRect.Call(h, 0, 1)
+			procUpdateWindow.Call(h)
 		}
 	})
 }

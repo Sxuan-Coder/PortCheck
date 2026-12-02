@@ -118,6 +118,8 @@ func (s *TrayPopoverService) Enable(enabled bool) error {
 	s.visible.Store(false)
 	if win != nil {
 		win.Close()
+		// 销毁置顶窗口同样扰动 DWM 合成，主窗口需要重绘（详见 refreshMainWindow）。
+		refreshMainWindow()
 	}
 	return nil
 }
@@ -205,6 +207,9 @@ func (s *TrayPopoverService) Show() error {
 	win.Focus()
 
 	s.visible.Store(true)
+	// 置顶小窗的显示会扰动 DWM 合成，主窗口需要整区重绘 + 复位滚动偏移，
+	// 否则内容区会整块发黑或叠进别的窗口旧像素（详见 refreshMainWindow）。
+	refreshMainWindow()
 	if app2 := application.Get(); app2 != nil {
 		app2.Event.EmitEvent(&application.CustomEvent{Name: trayPopoverShownEvent})
 	}
@@ -221,6 +226,8 @@ func (s *TrayPopoverService) Hide() {
 		win.Hide()
 	}
 	s.noteHidden()
+	// 与 Show 对称：收起同样是一次合成扰动，主窗口要重绘。
+	refreshMainWindow()
 }
 
 // noteHidden 记录收起时刻，供 toggleFromTray 判断「这次点击是在关」。

@@ -21,12 +21,15 @@
 - `icon_windows.go` / `icon_other.go`：从 exe/lnk 提取应用图标（SHGetFileInfo → PNG base64）；启动项同步填充，进程 tick 异步缓存后按路径只推送一次。
 - `models.go`：跨平台共享结构体（`ProcessInfo` / `PerfSnapshot` / `ServiceEntry` / `StartupEntry` / `ServiceOpResult` / `StartupOpResult` / `MonitorTick` 等）。
 - `main.go`：提权子进程早期分支 + 无边框窗口 + 系统托盘 + 服务注册。
+- `traypopover.go`：`TrayPopoverService` 管理「托盘浮层」窗口（懒创建、贴托盘图标定位、失焦 / Esc 收起、内容高度自报）。与两个悬浮窗完全独立，开关各自持久化。
 
 ## 前端文件地图（Vue3 + 纯 CSS）
 
 - 高性能约定：`monitor:tick` 全生命周期只订阅一次（`composables/useMonitor.ts`）；大数组用 `markRaw` / `shallowReactive` 关闭深响应；进程表用虚拟滚动（`useVirtualList`）；Canvas 图表 RAF 节流（`components/MiniChart.vue`）；滚动区与表格行**不加 `backdrop-filter`**。
 - `tabs/`：Processes（虚拟列表+结束进程二次确认）、Performance、Ports（端口完整能力）、Services（停止/启动二次确认）、Startup（删除/禁用/启用二次确认）。
 - 样式为纯 CSS + 设计 token（`src/assets/theme.css`），**不引 Tailwind / UI 组件库**；图标为内联 SVG（`components/AppIcon.vue`）。
+- 三个小窗口组件共用一套换算：`lib/codingplans.ts` 里的 `quotaBuckets` / `dispPct` / `quotaColor` / `usageSubtitle`，`components/UsageOverlay.vue` 与 `components/TrayPopover.vue` 都从这里取，**不要在组件里各写一份**。
+- 托盘浮层窗口底色是实心深色（不跟随亮色主题），`TrayPopover.vue` 在自己的根节点重定义了暗色 token。
 - 标题栏拖拽靠 CSS 变量 `--wails-draggable: drag`（runtime 自动处理）。
 
 ## 开发约定
@@ -46,6 +49,27 @@
 - **根因：** `package-lock.json` 嵌套了大量依赖自身的 `version` 字段（如 `brace-expansion` 的版本 `2.2.0`），全局替换误改了它们。
 - **正确做法：** `sed` 替换时先用 `git grep "2\.2\.0"` 列出所有命中位置，排除 lockfile 中的依赖包版本；或只替换 `update.go`、`package.json`、`build/config.yml` 等明确的应用版本号文件，lockfile 用 `npm install` 自动更新。
 - **验证方式：** 替换后 `npm install` 应无报错，`git diff package-lock.json` 检查只有顶层 `version` 被改。
+
+### 透明背景的置顶小窗口会整块点不动
+
+- **触发信号：** 新建的 Frameless + `BackgroundTypeTransparent` 置顶窗口里，按钮点不动、文字选不中，鼠标事件全部穿到桌面。
+- **根因：** Wails v3 alpha.78 给透明背景窗口加了 `WS_EX_TRANSPARENT | WS_EX_LAYERED`，整窗变成点击穿透；而 `HiddenOnTaskbar` 又被实现成 `WS_EX_NOACTIVATE`，导致 `Focus()` 不生效、`WS_EX_TRANSPARENT` 无法靠激活绕过。
+- **正确做法：** 需要交互的小窗口（如托盘浮层）用**实心** `BackgroundColour`，前端不再依赖 html/body 透明；`HiddenOnTaskbar` 之后必须调 `Show()` → `fixOverlayExStyle()` → `Focus()` 的顺序（见 `overlay_windows.go`）。
+- **验证方式：** 窗口展开后按钮可点、滚动条可拖、Esc 可关；`WS_EX_TRANSPARENT` 下这三条都会失效。
+
+### 任何置顶小窗的显隐都会让主窗口留下黑块或残影
+
+- **触发信号：** 打开/关闭悬浮窗或托盘浮层后，主窗口内容区整块发黑，或叠进别的应用窗口的旧像素（曾把别的程序标题栏合成到设置页上）；有时伴随内容整体上移、拖拽区错位。
+- **根因：** 置顶窗口（透明分层窗口、或带 `AlwaysOnTop` 的浮层）创建、销毁、Show、Hide 都会扰动 DWM 合成，主窗口 WebView2 暴露的旧帧区域收不到 invalidation。黑块（像素没刷新）和错位（根视口滚动偏移）是两个独立症状，历史上分头修过，任缺其一都会复现。
+- **正确做法：** 统一调用 `refreshMainWindow()`（`overlay_windows.go`），它先 `InvalidateRect(NULL, ERASE) + UpdateWindow` 再 `scrollIntoView`，并对两者各补一次延时执行覆盖扰动晚到的时序。新增任何置顶窗口时，Show / Hide / Close 三处都要调它。
+- **验证方式：** 频繁开关悬浮窗和托盘浮层，主窗口内容区不应出现黑块、残影或位移；设置页滚动后仍能看到完整内容。
+
+### 隐藏窗口上不要 ExecJS
+
+- **触发信号：** 日志出现 `[WebView2 Error] The group or resource is not in the correct state to perform the requested operation.`，调用栈指向 `Chromium.Eval`。
+- **根因：** 主窗口被隐藏/最小化时 WebView2 处于挂起状态，`Eval` 直接失败；此时也没有可见视口需要处理。
+- **正确做法：** `resetMainWindowScroll()` 内先判断 `mainWindow.IsVisible()`，不可见则直接返回（见 `overlay_windows.go`）。
+- **验证方式：** 主窗口隐藏在托盘时开关悬浮窗，日志不应再出现该错误。
 
 ### Git 提交信息必须使用中文
 
