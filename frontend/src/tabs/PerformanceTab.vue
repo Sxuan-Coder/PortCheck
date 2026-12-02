@@ -81,6 +81,29 @@ const coverageLabel = computed(() => {
   return `数据自 ${new Date(d.t0).toLocaleTimeString('zh-CN', { hour12: false })} 起`
 })
 
+// 横轴刻度：在有效时间域内取等距时间点。小时级范围显示 HH:mm，
+// 跨天范围（7 天）额外带 MM-DD，避免多个刻度看起来重复。
+const xTicks = computed(() => {
+  const d = dataDomain.value
+  if (!d) return []
+  const withDate = rangeHours.value > 24
+  const fmt = (ts: number) => {
+    const dt = new Date(ts)
+    const hm = dt.toLocaleTimeString('zh-CN', {
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+    if (!withDate) return hm
+    const md = `${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+    return `${md} ${hm}`
+  }
+  return [0, 0.25, 0.5, 0.75, 1].map((ratio) => ({
+    ratio,
+    label: fmt(d.t0 + (d.t1 - d.t0) * ratio),
+  }))
+})
+
 // 把分桶点转成 SVG 折线段：断档（hasData=false）处断线。
 function buildSegments(key: (p: HistoryPoint) => number): string[] {
   const pts = history.value
@@ -191,21 +214,47 @@ const memSegments = () =>
         <span v-if="coverageLabel" class="coverage">{{ coverageLabel }}</span>
         <span v-if="historyLoading" class="loading-tip">查询中…</span>
       </div>
-      <svg
-        class="history-svg"
-        :viewBox="`0 0 ${VIEW.w} ${VIEW.h}`"
-        preserveAspectRatio="none"
-      >
-        <line x1="0" y1="25%" x2="100%" y2="25%" class="grid" />
-        <line x1="0" y1="50%" x2="100%" y2="50%" class="grid" />
-        <line x1="0" y1="75%" x2="100%" y2="75%" class="grid" />
-        <g v-for="(seg, i) in cpuSegments()" :key="'c' + i">
-          <polyline :points="seg" fill="none" class="cpu-line" stroke-width="1.5" />
-        </g>
-        <g v-for="(seg, i) in memSegments()" :key="'m' + i">
-          <polyline :points="seg" fill="none" class="mem-line" stroke-width="1.5" />
-        </g>
-      </svg>
+      <div class="chart-body">
+        <div class="y-labels" aria-hidden="true">
+          <span style="top: 0">100%</span>
+          <span style="top: 50%">50%</span>
+          <span style="top: 100%">0%</span>
+        </div>
+        <div class="plot-col">
+          <div class="plot">
+            <svg
+              class="history-svg"
+              :viewBox="`0 0 ${VIEW.w} ${VIEW.h}`"
+              preserveAspectRatio="none"
+            >
+              <line x1="0" y1="25%" x2="100%" y2="25%" class="grid" />
+              <line x1="0" y1="50%" x2="100%" y2="50%" class="grid" />
+              <line x1="0" y1="75%" x2="100%" y2="75%" class="grid" />
+              <g v-for="(seg, i) in cpuSegments()" :key="'c' + i">
+                <polyline :points="seg" fill="none" class="cpu-line" stroke-width="1.5" />
+              </g>
+              <g v-for="(seg, i) in memSegments()" :key="'m' + i">
+                <polyline :points="seg" fill="none" class="mem-line" stroke-width="1.5" />
+              </g>
+            </svg>
+          </div>
+          <div class="x-labels" aria-hidden="true">
+            <span
+              v-for="(t, i) in xTicks"
+              :key="i"
+              :style="{
+                left: t.ratio * 100 + '%',
+                transform:
+                  t.ratio === 0
+                    ? 'none'
+                    : t.ratio === 1
+                      ? 'translateX(-100%)'
+                      : 'translateX(-50%)',
+              }"
+            >{{ t.label }}</span>
+          </div>
+        </div>
+      </div>
       <div v-if="!dataDomain" class="empty-history">该范围内暂无历史数据（记录随应用运行积累，最多保留 7 天）</div>
     </div>
   </div>
@@ -355,10 +404,59 @@ const memSegments = () =>
 .mem-dot { background: var(--purple); }
 .loading-tip { color: var(--text-4); margin-left: 8px; }
 .coverage { color: var(--text-4); margin-left: 10px; font-size: 10px; }
-.history-svg {
+.chart-body {
   flex: 1;
-  width: 100%;
   min-height: 0;
+  display: flex;
+  gap: 8px;
+}
+/* 纵轴刻度：与绘图区等高，底部预留横轴刻度行高度 */
+.y-labels {
+  position: relative;
+  flex: none;
+  width: 34px;
+  margin-bottom: 20px;
+  font-size: 10px;
+  color: var(--text-4);
+  font-variant-numeric: tabular-nums;
+}
+.y-labels span {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  line-height: 1;
+}
+.plot-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* 轴线用 CSS 边框绘制：SVG preserveAspectRatio="none" 会拉伸描边宽度 */
+.plot {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border-left: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+.history-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.x-labels {
+  position: relative;
+  flex: none;
+  height: 20px;
+  font-size: 10px;
+  color: var(--text-4);
+  font-variant-numeric: tabular-nums;
+}
+.x-labels span {
+  position: absolute;
+  top: 4px;
+  white-space: nowrap;
 }
 .history-svg .grid {
   stroke: var(--hairline);
